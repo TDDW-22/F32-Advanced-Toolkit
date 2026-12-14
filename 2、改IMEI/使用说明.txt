@@ -28,7 +28,7 @@
 - Luhn 校验位不对会警告，可以强制继续，但运营商可能拒网
 - 最坏情况是没网不是砖：备份在 /mnt/userdata/nvroall.bak.bin
 - 原厂旧 IMEI 的镜像在 /mnt/userdata/nvroall.orig.bin
-- 脚本里的 adb 路径是写死的，别移动 F32_ADB_tools 那个目录
+- adb 会自动查找（优先用本目录下的 adb\adb.exe），整个文件夹可以随便移动
 
 【出问题】
 脚本提示"回滚成功"：设备没事，重跑一次即可。
