@@ -2,6 +2,7 @@
 #  F32 随身WiFi 改 IMEI 工具
 #  原理: 改写 /mnt/nvrofs/nvroall.bin 偏移 0 的 8 字节
 #        格式为 15 位数字补 F 后做 BCD 半字节交换
+#  无设备时只生成号码，不写入
 # ============================================================
 
 $ErrorActionPreference = 'Continue'
@@ -51,12 +52,44 @@ function New-ImeiFromTac($tac) {
     $sum = 0
     $alt = $true
     for ($i = 13; $i -ge 0; $i--) {
-        $v = [int][char]$digits[$i] - 48
-        if ($alt) { $v = $v * 2; if ($v -gt 9) { $v = $v - 9 } }
-        $sum += $v
+        $vv = [int][char]$digits[$i] - 48
+        if ($alt) { $vv = $vv * 2; if ($vv -gt 9) { $vv = $vv - 9 } }
+        $sum += $vv
         $alt = -not $alt
     }
     return ($digits + ((10 - ($sum % 10)) % 10))
+}
+
+function Test-Luhn([string]$imei) {
+    $sum = 0
+    $alt = $false
+    for ($i = $imei.Length - 1; $i -ge 0; $i--) {
+        $d = [int][char]$imei[$i] - 48
+        if ($alt) { $d = $d * 2; if ($d -gt 9) { $d = $d - 9 } }
+        $sum += $d
+        $alt = -not $alt
+    }
+    return (($sum % 10) -eq 0)
+}
+
+function Get-ImeiBytes([string]$imei) {
+    $hex = $imei + 'F'
+    $nb = New-Object byte[] 8
+    for ($i = 0; $i -lt 8; $i++) {
+        $h = [Convert]::ToByte($hex.Substring($i * 2, 1), 16)
+        $l = [Convert]::ToByte($hex.Substring($i * 2 + 1, 1), 16)
+        $nb[$i] = [byte](($l * 16) + $h)
+    }
+    return $nb
+}
+
+function Show-ImeiInfo([string]$imei) {
+    $bytes = Get-ImeiBytes $imei
+    $hexStr = ($bytes | ForEach-Object { $_.ToString('X2') }) -join ' '
+    Say ''
+    Say "  IMEI      : $imei"
+    Say "  前 8 字节 : $hexStr"
+    Say "  Luhn 校验 : $(if (Test-Luhn $imei) { '通过' } else { '不通过（运营商可能拒网）' })"
 }
 
 function Pick-Imei($label, $tac) {
@@ -69,41 +102,22 @@ function Pick-Imei($label, $tac) {
     }
 }
 
+function Find-Device {
+    if ($script:ADB -eq '' -or -not (Test-Path -LiteralPath $script:ADB)) { return $null }
+    $devOut = & $script:ADB devices 2>$null
+    $allDevs = @($devOut | Select-Object -Skip 1 | Where-Object { $_ -match '\sdevice\s*$' } | ForEach-Object { ($_ -split '\s+')[0] })
+    if ($allDevs.Count -eq 0) { return $null }
+    foreach ($d in $allDevs) {
+        $probe = (& $script:ADB -s $d shell 'nv get imei' 2>$null | Out-String).Trim()
+        if ($probe -match '^\d{15}$') { $script:serial = $d; return $probe }
+    }
+    return $null
+}
+
 Say ''
 Say '=========================================='
 Say '   F32 随身WiFi   改 IMEI 工具'
 Say '=========================================='
-Say ''
-
-if ($script:ADB -eq '' -or -not (Test-Path -LiteralPath $script:ADB)) {
-    Say '错误: 找不到 adb'
-    Say '请把 adb.exe 放在本目录，或放在 ..\3、一键开ADB 下，或安装 platform-tools 并加入 PATH'
-    exit 1
-}
-
-$devOut = & $script:ADB devices 2>$null
-$allDevs = @($devOut | Select-Object -Skip 1 | Where-Object { $_ -match '\sdevice\s*$' } | ForEach-Object { ($_ -split '\s+')[0] })
-if ($allDevs.Count -eq 0) {
-    Say '错误: 没有检测到设备'
-    Say '请确认: USB 已连接 / 设备已开机 / ADB 已开启'
-    exit 1
-}
-$script:serial = ''
-foreach ($d in $allDevs) {
-    $probe = (& $script:ADB -s $d shell 'nv get imei' 2>$null | Out-String).Trim()
-    if ($probe -match '^\d{15}$') { $script:serial = $d; break }
-}
-if ($script:serial -eq '') {
-    Say '错误: 没有找到 F32 设备（nv get imei 无有效响应）'
-    Say ('当前已连接: ' + ($allDevs -join ', '))
-    Say '请确认 F32 已连接并开启 ADB'
-    exit 1
-}
-Say "已连接设备: $script:serial"
-
-$curImei = AdbShell 'nv get imei'
-if (-not $curImei) { $curImei = '(读取失败)' }
-Say "当前 IMEI : $curImei"
 Say ''
 
 Say '请选择 IMEI 来源:'
@@ -115,7 +129,7 @@ Say '  5. 三星'
 Say '  6. 谷歌'
 Say '  7. 华为'
 Say '  8. 小米'
-Say '  9. 批量生成 10 个（只看不写）'
+Say '  9. 批量生成 10 个（任意号段，只看不写）'
 $sel = (Read-Host '选择 [1-9]').Trim()
 
 $newImei = ''
@@ -131,43 +145,54 @@ switch ($sel) {
     '9' {
         Say ''
         Say '随机生成 10 个（任意号段）:'
-        for ($i = 1; $i -le 10; $i++) { Say ('  ' + $i + '. ' + (New-Imei)) }
+        for ($i = 1; $i -le 10; $i++) { Say ('  ' + $i.ToString().PadLeft(2) + '. ' + (New-Imei)) }
         Say ''
         Say '仅预览，未写入设备。'
         exit 0
     }
     default { Say '无效选择'; exit 1 }
 }
+
 if ($newImei -notmatch '^\d{15}$') {
     Say '错误: IMEI 必须是 15 位纯数字'
     exit 1
 }
-if ($newImei -eq $curImei) {
-    Say '新 IMEI 与当前相同，无需修改'
+
+Say ''
+Say '正在检查设备...'
+$curImei = Find-Device
+
+if ($null -eq $curImei) {
+    # 没有设备：只输出生成结果
+    Say ''
+    Say '=========================================='
+    Say '  生成结果（未连接设备，只生成不写入）'
+    Say '=========================================='
+    Show-ImeiInfo $newImei
+    Say ''
+    Say '要写入设备，请先插好 F32、确认 ADB 已开，再跑一次。'
+    Say ''
     exit 0
 }
 
-$sum = 0
-$alt = $false
-for ($i = $newImei.Length - 1; $i -ge 0; $i--) {
-    $d = [int][char]$newImei[$i] - 48
-    if ($alt) { $d = $d * 2; if ($d -gt 9) { $d = $d - 9 } }
-    $sum += $d
-    $alt = -not $alt
+Say "已连接设备: $script:serial"
+Say "当前 IMEI : $curImei"
+
+if ($newImei -eq $curImei) {
+    Say ''
+    Say '新 IMEI 与当前相同，无需修改'
+    Show-ImeiInfo $newImei
+    exit 0
 }
-if (($sum % 10) -ne 0) {
+
+if (-not (Test-Luhn $newImei)) {
+    Say ''
     Say '警告: 这个 IMEI 的 Luhn 校验位不成立，运营商可能拒绝入网'
     $c = Read-Host '仍然继续? 输入 y 继续'
     if ($c -ne 'y') { Say '已取消'; exit 0 }
 }
 
-$hex = $newImei + 'F'
-$nb = New-Object byte[] 8
-for ($i = 0; $i -lt 8; $i++) {
-    $h = [Convert]::ToByte($hex.Substring($i * 2, 1), 16)
-    $l = [Convert]::ToByte($hex.Substring($i * 2 + 1, 1), 16)
-    $nb[$i] = [byte](($l * 16) + $h)
-}
+$nb = Get-ImeiBytes $newImei
 $hexStr = ($nb | ForEach-Object { $_.ToString('X2') }) -join ' '
 Say ''
 Say "新 IMEI 前 8 字节: $hexStr"
@@ -251,7 +276,7 @@ if (-not $ok) {
         AdbShell "cp $BAK $NVF; chmod 700 $NVF" | Out-Null
         $rb = ((AdbShell "md5sum $NVF") -split '\s+') | Select-Object -First 1
         if ($rb -eq $bakMd5) { Say "回滚成功，设备恢复原样 $rb" }
-        else { Say '回滚仍未通过校验，请用设备上的 $BAK 手动恢复' }
+        else { Say "回滚仍未通过校验，请用设备上的 $BAK 手动恢复" }
     } else {
         Say '没有可用备份，请手动处理'
     }
