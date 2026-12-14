@@ -1,0 +1,38 @@
+﻿F32 随身WiFi 改 IMEI 工具
+==========================
+
+【怎么用】
+1. USB 线把 F32 连到电脑，确认设备开机、ADB 已开
+2. 双击 改IMEI.bat
+3. 选择 IMEI 来源：
+     1 = 手动输入 15 位
+     2 = 随机（任意号段）
+     3 = 中兴同款（TAC 86668406，就是本机原号段，最推荐）
+     4 = 苹果   5 = 三星   6 = 谷歌
+     7 = 批量生成 10 个（只显示，不写入）
+   选 2-6 会出一个候选号，回车采用，输入 g 重新摇
+4. 看到"即将修改 旧 -> 新"，输入 y 确认
+5. 等跑完，看到"修改完成"
+6. 自己断电重启设备，重启后 IMEI 生效
+
+【它做了什么】
+- 读取设备 /mnt/nvrofs/nvroall.bin（1.5MB NV 参数镜像）
+- 改写偏移 0 的 8 字节，即 IMEI 的 BCD 半字节交换编码
+- 改前先把原文件备份到 /mnt/userdata/nvroall.bak.bin
+- nvrofs 分区只有 224KB，写 1.5MB 文件需要等 jffs2 回收空间，
+  脚本用"删-等-写"循环，最多重试 6 次，每次写完校验 MD5
+- 6 次都失败会自动从备份回滚，设备保持原样
+
+【注意】
+- 必须断电重启才生效，脚本不会帮你重启
+- Luhn 校验位不对会警告，可以强制继续，但运营商可能拒网
+- 最坏情况是没网不是砖：备份在 /mnt/userdata/nvroall.bak.bin
+- 原厂旧 IMEI 的镜像在 /mnt/userdata/nvroall.orig.bin
+- 脚本里的 adb 路径是写死的，别移动 F32_ADB_tools 那个目录
+
+【出问题】
+脚本提示"回滚成功"：设备没事，重跑一次即可。
+脚本提示"回滚仍未通过校验"：用 ADB 手动救——
+  adb shell "rm -f /mnt/nvrofs/nvroall.bin"
+  adb shell "cp /mnt/userdata/nvroall.bak.bin /mnt/nvrofs/nvroall.bin"
+  adb shell "chmod 700 /mnt/nvrofs/nvroall.bin"
